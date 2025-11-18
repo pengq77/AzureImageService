@@ -1,0 +1,99 @@
+.file-upload {
+  width: 100%;
+}
+
+.drop-zone {
+  border: 3px dashed #ccc;
+  border-radius: 12px;
+  padding: 60px 20px;
+  text-align: center;
+  cursor: pointer;
+  transition: all 0.3s ease;
+  background: #fafafa;
+}
+
+.drop-zone:hover {
+  border-color: #667eea;
+  background: #f0f4ff;
+}
+
+.drop-zone.dragging {
+  border-color: #667eea;
+  background: #e8edff;
+  transform: scale(1.02);
+}
+
+.drop-zone-icon {
+  font-size: 4rem;
+  margin-bottom: 20px;
+}
+
+.drop-zone-text {
+  color: #666;
+}
+
+.main-text {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #333;
+  margin-bottom: 10px;
+}
+
+.sub-text {
+  font-size: 0.9rem;
+  color: #999;
+}
+
+.file-info {
+  padding: 20px;
+}
+
+.file-name {
+  font-size: 1.1rem;
+  font-weight: 600;
+  color: #333;
+  margin-bottom: 5px;
+  word-break: break-word;
+}
+
+.file-size {
+  font-size: 0.9rem;
+  color: #666;
+}
+
+.upload-button {
+  width: 100%;
+  padding: 15px;
+  margin-top: 20px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  border: none;
+  border-radius: 8px;
+  font-size: 1.1rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+
+.upload-button:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 5px 20px rgba(102, 126, 234, 0.4);
+}
+
+.upload-button:active {
+  transform: translateY(0);
+}
+
+.info-box {
+  margin-top: 20px;
+  padding: 15px;
+  background: #f0f4ff;
+  border-radius: 8px;
+  text-align: center;
+}
+
+.info-box p {
+  font-size: 0.85rem;
+  color: #666;
+  margin: 5px 0;
+}
