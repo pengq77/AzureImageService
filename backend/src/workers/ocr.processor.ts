@@ -5,6 +5,7 @@ import { azureOcrService } from '../services/azure-ocr.service';
 import { ocrService } from '../services/ocr.service';
 import { htmlConverterService } from '../services/html-converter.service';
 import { storageService } from '../services/storage.service';
+import { FigureImageMap } from '../types';
 import { Server } from 'socket.io';
 
 interface OcrJobData {
@@ -69,6 +70,7 @@ export class OcrProcessor {
 
       let ocrResults;
       let imagePaths: string[] = [];
+      let figureImageMap: FigureImageMap = {};
       
       if (useAzureOcr) {
         // Use Azure Document Intelligence Layout model for OCR and images (first 5 pages)
@@ -78,6 +80,7 @@ export class OcrProcessor {
         const result = await azureOcrService.analyzePdfWithLayout(filePath, tempDir, 5);
         ocrResults = result.ocrResults;
         imagePaths = result.imagePaths;
+        figureImageMap = result.figureImageMap;
         console.log(`Azure Layout returned ${ocrResults.length} results and ${imagePaths.length} images`);
         
         // Pad with empty results if less than total pages
@@ -114,6 +117,7 @@ export class OcrProcessor {
         [], // Empty pageTexts - we're using OCR results
         ocrResults,
         imagePaths, // Pass the extracted image paths
+        figureImageMap,
         filename
       );
       

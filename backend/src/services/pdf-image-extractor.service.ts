@@ -94,11 +94,31 @@ export class PdfImageExtractorService {
             height: h,
             data: new Uint8ClampedArray(w * h * 4)
           }),
-          getImageData: (x: number, y: number, w: number, h: number) => ({
-            width: w,
-            height: h,
-            data: new Uint8ClampedArray(w * h * 4)
-          }),
+          getImageData: (x: number, y: number, w: number, h: number) => {
+            const rectWidth = Math.max(0, Math.floor(w));
+            const rectHeight = Math.max(0, Math.floor(h));
+            const data = new Uint8ClampedArray(rectWidth * rectHeight * 4);
+
+            for (let row = 0; row < rectHeight; row++) {
+              for (let col = 0; col < rectWidth; col++) {
+                const srcX = Math.min(canvas.width - 1, Math.max(0, Math.floor(x + col)));
+                const srcY = Math.min(canvas.height - 1, Math.max(0, Math.floor(y + row)));
+                const srcIdx = (srcY * canvas.width + srcX) * 4;
+                const destIdx = (row * rectWidth + col) * 4;
+
+                data[destIdx] = canvas.data[srcIdx];
+                data[destIdx + 1] = canvas.data[srcIdx + 1];
+                data[destIdx + 2] = canvas.data[srcIdx + 2];
+                data[destIdx + 3] = canvas.data[srcIdx + 3];
+              }
+            }
+
+            return {
+              width: rectWidth,
+              height: rectHeight,
+              data,
+            };
+          },
           putImageData: () => {},
           createLinearGradient: () => ({ addColorStop: () => {} }),
           createRadialGradient: () => ({ addColorStop: () => {} }),
@@ -191,7 +211,6 @@ export class PdfImageExtractorService {
       const pageImages: string[][] = [];
       
       for (let i = 0; i < pagesToProcess; i++) {
-        const page = pdfDoc.getPage(i);
         const images: string[] = [];
         
         // Note: pdf-lib doesn't directly support image extraction

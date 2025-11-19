@@ -1,11 +1,22 @@
-import { DocumentAnalysisClient, AzureKeyCredential } from '@azure/ai-form-recognizer';
+import createDocumentIntelligenceClient, {
+  type AnalyzeDocumentFromStreamQueryParamProperties,
+  type AnalyzeDocumentFromStreamLogicalResponse,
+  type AnalyzeResultOutput,
+  type DocumentIntelligenceClient,
+  type AnalyzeOperationOutput,
+  getLongRunningPoller,
+  isUnexpected,
+} from '@azure-rest/ai-document-intelligence';
+import { AzureKeyCredential } from '@azure/core-auth';
 import fs from 'fs/promises';
-import { OcrResult } from '../types';
+import { OcrResult, FigureImageMap } from '../types';
 import { PDFDocument } from 'pdf-lib';
 import path from 'path';
 
+type AnalyzeQueryParams = AnalyzeDocumentFromStreamQueryParamProperties & Record<string, unknown>;
+
 export class AzureOcrService {
-  private client: DocumentAnalysisClient | null = null;
+  private client: DocumentIntelligenceClient | null = null;
   private endpoint: string = '';
   private apiKey: string = '';
   private initialized: boolean = false;
@@ -23,7 +34,7 @@ export class AzureOcrService {
     console.log('Is Configured:', !!(this.endpoint && this.apiKey));
   }
 
-  private getClient(): DocumentAnalysisClient {
+  private getClient(): DocumentIntelligenceClient {
     this.initialize();
     
     if (!this.client) {
@@ -33,7 +44,7 @@ export class AzureOcrService {
           'Please set AZURE_DOCUMENT_INTELLIGENCE_ENDPOINT and AZURE_DOCUMENT_INTELLIGENCE_KEY environment variables.'
         );
       }
-      this.client = new DocumentAnalysisClient(
+      this.client = createDocumentIntelligenceClient(
         this.endpoint,
         new AzureKeyCredential(this.apiKey)
       );
@@ -41,13 +52,54 @@ export class AzureOcrService {
     return this.client;
   }
 
+  private async analyzeDocument(
+    modelId: string,
+    documentBytes: Uint8Array,
+    queryParameters?: AnalyzeQueryParams
+  ): Promise<AnalyzeResultOutput | undefined> {
+    const client = this.getClient();
+    const initialResponse = await client
+      .path('/documentModels/{modelId}:analyze', modelId)
+      .post({
+        contentType: 'application/pdf',
+        body: documentBytes,
+        queryParameters,
+      });
+
+    if (isUnexpected(initialResponse)) {
+      const message = initialResponse.body?.error?.message ?? 'Unknown error';
+      throw new Error(`Azure analysis request failed: ${message}`);
+    }
+
+    const poller = getLongRunningPoller<AnalyzeDocumentFromStreamLogicalResponse>(
+      client,
+      initialResponse
+    );
+    const finalResponse = await poller.pollUntilDone();
+
+    if (isUnexpected(finalResponse)) {
+      const message = finalResponse.body?.error?.message ?? 'Unknown error';
+      throw new Error(`Azure analysis failed while polling: ${message}`);
+    }
+
+    const analyzeResponse = finalResponse as AnalyzeDocumentFromStreamLogicalResponse & {
+      body?: AnalyzeOperationOutput;
+    };
+
+    const analyzeResult = analyzeResponse.body?.analyzeResult;
+
+    if (!analyzeResult) {
+      console.warn('Azure analysis completed without an analyzeResult payload.');
+    }
+
+    return analyzeResult;
+  }
+
   async analyzePdf(pdfPath: string, maxPages: number = 5): Promise<OcrResult[]> {
     this.initialize();
     
     try {
       console.log(`Analyzing PDF with Azure Document Intelligence (max ${maxPages} pages)...`);
-      
-      const client = this.getClient();
       
       // Load the PDF and extract only the first N pages
       console.log('Loading PDF file...');
@@ -75,23 +127,22 @@ export class AzureOcrService {
 
       // Use the prebuilt-read model for OCR
       console.log('Sending to Azure Document Intelligence...');
-      const poller = await client.beginAnalyzeDocument('prebuilt-read', extractedPdfBytes);
-      const result = await poller.pollUntilDone();
+      const analyzeResult = await this.analyzeDocument('prebuilt-read', extractedPdfBytes);
       console.log('Azure analysis completed');
 
-      if (!result.pages) {
+      if (!analyzeResult?.pages) {
         console.log('No pages returned from Azure');
         return [];
       }
 
-      console.log(`Azure returned ${result.pages.length} pages`);
+      console.log(`Azure returned ${analyzeResult.pages.length} pages`);
 
       // Process only the first N pages
-      const pagesToProcess = Math.min(result.pages.length, maxPages);
+      const pagesToProcess = Math.min(analyzeResult.pages.length, maxPages);
       const ocrResults: OcrResult[] = [];
 
       for (let i = 0; i < pagesToProcess; i++) {
-        const page = result.pages[i];
+        const page = analyzeResult.pages[i];
         
         console.log(`Processing page ${i + 1}, lines count:`, page.lines?.length || 0);
         
@@ -105,16 +156,13 @@ export class AzureOcrService {
           for (const line of page.lines) {
             console.log(`Line: "${line.content}"`);
             pageText += line.content + '\n';
-            
-            // Calculate average confidence from words
-            if (line.words && Array.isArray(line.words)) {
-              for (const word of line.words) {
-                if (word.confidence !== undefined) {
-                  totalConfidence += word.confidence;
-                  wordCount++;
-                }
-              }
-            }
+          }
+        }
+
+        if (page.words) {
+          for (const word of page.words) {
+            totalConfidence += word.confidence ?? 0;
+            wordCount++;
           }
         }
 
@@ -130,8 +178,10 @@ export class AzureOcrService {
         console.log(`Page ${i + 1}/${pagesToProcess}: Extracted ${pageText.length} characters, confidence: ${averageConfidence.toFixed(2)}%`);
       }
 
-      if (result.pages.length > maxPages) {
-        console.log(`Note: PDF has ${result.pages.length} pages, but only processed first ${maxPages} pages`);
+      if (analyzeResult.pages.length > maxPages) {
+        console.log(
+          `Note: PDF has ${analyzeResult.pages.length} pages, but only processed first ${maxPages} pages`
+        );
       }
 
       return ocrResults;
@@ -141,13 +191,15 @@ export class AzureOcrService {
     }
   }
 
-  async analyzePdfWithLayout(pdfPath: string, outputDir: string, maxPages: number = 5): Promise<{ ocrResults: OcrResult[], imagePaths: string[] }> {
+  async analyzePdfWithLayout(
+    pdfPath: string,
+    outputDir: string,
+    maxPages: number = 5
+  ): Promise<{ ocrResults: OcrResult[]; imagePaths: string[]; figureImageMap: FigureImageMap }> {
     this.initialize();
     
     try {
       console.log(`Analyzing PDF with Azure Document Intelligence Layout model (max ${maxPages} pages)...`);
-      
-      const client = this.getClient();
       
       // Load the PDF and extract only the first N pages
       console.log('Loading PDF file...');
@@ -175,27 +227,28 @@ export class AzureOcrService {
 
       // Use the prebuilt-layout model to get both text and figures
       console.log('Sending to Azure Document Intelligence (Layout model)...');
-      const poller = await client.beginAnalyzeDocument('prebuilt-layout', extractedPdfBytes);
-      const result = await poller.pollUntilDone();
+      const analyzeResult = await this.analyzeDocument('prebuilt-layout', extractedPdfBytes, {
+        output: ['figures'],
+      });
       console.log('Azure analysis completed');
 
-      if (!result.pages) {
+      if (!analyzeResult?.pages) {
         console.log('No pages returned from Azure');
-        return { ocrResults: [], imagePaths: [] };
+        return { ocrResults: [], imagePaths: [], figureImageMap: {} };
       }
 
-      console.log(`Azure returned ${result.pages.length} pages`);
+      console.log(`Azure returned ${analyzeResult.pages.length} pages`);
 
       // Ensure output directory exists
       await fs.mkdir(outputDir, { recursive: true });
 
       // Process pages and extract text
-      const pagesToProcess = Math.min(result.pages.length, maxPages);
+      const pagesToProcess = Math.min(analyzeResult.pages.length, maxPages);
       const ocrResults: OcrResult[] = [];
       const imagePaths: string[] = [];
 
       for (let i = 0; i < pagesToProcess; i++) {
-        const page = result.pages[i];
+        const page = analyzeResult.pages[i];
         
         console.log(`Processing page ${i + 1}, lines count:`, page.lines?.length || 0);
         
@@ -208,16 +261,13 @@ export class AzureOcrService {
           console.log(`Page ${i + 1} has ${page.lines.length} lines`);
           for (const line of page.lines) {
             pageText += line.content + '\n';
-            
-            // Calculate average confidence from words
-            if (line.words && Array.isArray(line.words)) {
-              for (const word of line.words) {
-                if (word.confidence !== undefined) {
-                  totalConfidence += word.confidence;
-                  wordCount++;
-                }
-              }
-            }
+          }
+        }
+
+        if (page.words) {
+          for (const word of page.words) {
+            totalConfidence += word.confidence ?? 0;
+            wordCount++;
           }
         }
 
@@ -265,7 +315,7 @@ export class AzureOcrService {
           const sharp = (await import('sharp')).default;
           
           for (let i = 0; i < pagesToProcess; i++) {
-            const page = result.pages[i];
+            const page = analyzeResult.pages[i];
             const pageNum = i + 1;
             
             const width = page.width ? Math.floor(page.width * 72) : 612;
@@ -301,15 +351,126 @@ export class AzureOcrService {
         }
       }
 
-      if (result.pages.length > maxPages) {
-        console.log(`Note: PDF has ${result.pages.length} pages, but only processed first ${maxPages} pages`);
+      const figureImageMap = await this.extractFigureImages(analyzeResult, imagePaths, outputDir);
+
+      if (analyzeResult.pages.length > maxPages) {
+        console.log(
+          `Note: PDF has ${analyzeResult.pages.length} pages, but only processed first ${maxPages} pages`
+        );
       }
 
-      return { ocrResults, imagePaths };
+      return { ocrResults, imagePaths, figureImageMap };
     } catch (error) {
       console.error('Error analyzing PDF with Azure:', error);
       throw error;
     }
+  }
+
+  private async extractFigureImages(
+    result: AnalyzeResultOutput,
+    pageImagePaths: string[],
+    outputDir: string
+  ): Promise<FigureImageMap> {
+    const figures = Array.isArray(result?.figures) ? result.figures : [];
+
+    if (!figures.length) {
+      console.log('Azure layout result did not include any figures.');
+      return {};
+    }
+
+    console.log(`Extracting ${figures.length} figures reported by Azure...`);
+    const figureImageMap: FigureImageMap = {};
+    const sharp = (await import('sharp')).default;
+
+    for (let i = 0; i < figures.length; i++) {
+      const figure = figures[i];
+      const boundingRegions = Array.isArray(figure?.boundingRegions) ? figure.boundingRegions : [];
+
+      if (!boundingRegions.length) {
+        continue;
+      }
+
+      for (let regionIndex = 0; regionIndex < boundingRegions.length; regionIndex++) {
+        const region = boundingRegions[regionIndex];
+        const pageNumber = region?.pageNumber ?? 1;
+        const pageImagePath = pageImagePaths[pageNumber - 1];
+        const polygon: number[] = Array.isArray(region?.polygon) ? region.polygon : [];
+
+        if (!pageImagePath) {
+          console.warn(`No rendered image found for page ${pageNumber}, skipping figure extraction.`);
+          continue;
+        }
+
+        if (polygon.length < 8) {
+          console.warn(`Figure bounding region missing polygon coordinates for page ${pageNumber}.`);
+          continue;
+        }
+
+        const page = result.pages.find((p) => p.pageNumber === pageNumber);
+        const pageWidth = page?.width || 8.5; // inches
+        const pageHeight = page?.height || 11; // inches
+
+        try {
+          const metadata = await sharp(pageImagePath).metadata();
+          if (!metadata.width || !metadata.height) {
+            console.warn(`Unable to read metadata for page image ${pageImagePath}`);
+            continue;
+          }
+
+          const xs: number[] = [];
+          const ys: number[] = [];
+          for (let p = 0; p < polygon.length; p += 2) {
+            xs.push(polygon[p]);
+            ys.push(polygon[p + 1]);
+          }
+
+          const minX = Math.min(...xs);
+          const maxX = Math.max(...xs);
+          const minY = Math.min(...ys);
+          const maxY = Math.max(...ys);
+
+          const widthRatio = metadata.width / pageWidth;
+          const heightRatio = metadata.height / pageHeight;
+
+          const left = Math.max(0, Math.floor(minX * widthRatio));
+          const top = Math.max(0, Math.floor(minY * heightRatio));
+          const width = Math.min(
+            metadata.width - left,
+            Math.max(1, Math.ceil((maxX - minX) * widthRatio))
+          );
+          const height = Math.min(
+            metadata.height - top,
+            Math.max(1, Math.ceil((maxY - minY) * heightRatio))
+          );
+
+          const figurePath = path.join(
+            outputDir,
+            `page-${pageNumber}-figure-${i + 1}-${regionIndex + 1}.png`
+          );
+
+          await sharp(pageImagePath)
+            .extract({ left, top, width, height })
+            .png()
+            .toFile(figurePath);
+
+          if (!figureImageMap[pageNumber]) {
+            figureImageMap[pageNumber] = [];
+          }
+
+          figureImageMap[pageNumber].push({
+            pageNumber,
+            imagePath: figurePath,
+            caption: figure?.caption?.content,
+          });
+
+          console.log(`Saved figure image for page ${pageNumber}: ${figurePath}`);
+        } catch (error) {
+          console.error(`Failed to extract figure image for page ${pageNumber}:`, error);
+        }
+      }
+    }
+
+    return figureImageMap;
   }
 
   async isConfigured(): Promise<boolean> {

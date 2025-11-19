@@ -35,3 +35,11 @@ export interface PageContent {
     height: number;
   }>;
 }
+
+export interface FigureImage {
+  pageNumber: number;
+  imagePath: string;
+  caption?: string;
+}
+
+export type FigureImageMap = Record<number, FigureImage[]>;

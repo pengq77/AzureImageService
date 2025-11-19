@@ -1,4 +1,4 @@
-import { PageContent, OcrResult } from '../types';
+import { OcrResult, FigureImageMap } from '../types';
 import fs from 'fs/promises';
 
 export class HtmlConverterService {
@@ -6,12 +6,14 @@ export class HtmlConverterService {
     pageTexts: string[],
     ocrResults: OcrResult[],
     imagePaths: string[],
+    figureImageMap: FigureImageMap = {},
     title: string = 'PDF Document'
   ): Promise<string> {
     console.log('=== HTML Converter ===');
     console.log(`pageTexts length: ${pageTexts.length}`);
     console.log(`ocrResults length: ${ocrResults.length}`);
     console.log(`imagePaths length: ${imagePaths.length}`);
+    console.log(`figureImageMap pages: ${Object.keys(figureImageMap).length}`);
     
     const htmlParts: string[] = [];
 
@@ -69,6 +71,29 @@ export class HtmlConverterService {
             border: 1px solid #ddd;
             border-radius: 3px;
         }
+        .figure-gallery {
+          margin-top: 20px;
+          padding: 15px;
+          border: 1px dashed #b5b5b5;
+          border-radius: 4px;
+          background-color: #fafafa;
+        }
+        .figure-item {
+          margin-bottom: 20px;
+        }
+        .figure-image {
+          max-width: 100%;
+          height: auto;
+          border: 1px solid #ccc;
+          border-radius: 3px;
+          display: block;
+          margin-bottom: 8px;
+        }
+        .figure-caption {
+          font-size: 0.9em;
+          color: #555;
+          font-style: italic;
+        }
         h1 {
             color: #2c3e50;
             border-bottom: 2px solid #3498db;
@@ -81,7 +106,17 @@ export class HtmlConverterService {
 `);
 
     // Process each page
-    const maxPages = Math.max(pageTexts.length, ocrResults.length, imagePaths.length);
+    const figurePageCount = Object.keys(figureImageMap).reduce((max, key) => {
+      const pageNum = Number(key);
+      return Number.isFinite(pageNum) ? Math.max(max, pageNum) : max;
+    }, 0);
+
+    const maxPages = Math.max(
+      pageTexts.length,
+      ocrResults.length,
+      imagePaths.length,
+      figurePageCount
+    );
     console.log(`Processing ${maxPages} pages for HTML generation`);
     
     for (let i = 0; i < maxPages; i++) {
@@ -89,10 +124,11 @@ export class HtmlConverterService {
       const extractedText = pageTexts[i];
       const ocrResult = ocrResults[i];
       const imagePath = imagePaths[i];
+      const figures = figureImageMap[pageNumber] || [];
       
       // Only log pages that have actual content
-      if (extractedText || (ocrResult && ocrResult.text) || imagePath) {
-        console.log(`Page ${pageNumber}: extractedText=${extractedText?.length || 0} chars, ocrResult=${ocrResult?.text?.length || 0} chars`);
+      if (extractedText || (ocrResult && ocrResult.text) || imagePath || figures.length) {
+        console.log(`Page ${pageNumber}: extractedText=${extractedText?.length || 0} chars, ocrResult=${ocrResult?.text?.length || 0} chars, figures=${figures.length}`);
       }
 
       htmlParts.push(`    <div class="page">
@@ -117,6 +153,30 @@ export class HtmlConverterService {
         } catch (error) {
           console.error(`Failed to embed image for page ${pageNumber}:`, error);
         }
+      }
+
+      if (figures.length) {
+        htmlParts.push(`        <div class="figure-gallery">
+            <div class="ocr-label">Figures detected on this page</div>
+`);
+
+        for (const [figureIndex, figure] of figures.entries()) {
+          try {
+            const imageBuffer = await fs.readFile(figure.imagePath);
+            const base64Image = imageBuffer.toString('base64');
+            const captionText = figure.caption ? this.escapeHtml(figure.caption) : `Figure ${figureIndex + 1}`;
+            htmlParts.push(`            <div class="figure-item">
+                <img class="figure-image" src="data:image/png;base64,${base64Image}" alt="Figure ${figureIndex + 1} on page ${pageNumber}" />
+                <div class="figure-caption">${captionText}</div>
+            </div>
+`);
+          } catch (error) {
+            console.error(`Failed to embed figure ${figureIndex + 1} for page ${pageNumber}:`, error);
+          }
+        }
+
+        htmlParts.push(`        </div>
+`);
       }
 
       // Add OCR text if available and different from extracted text

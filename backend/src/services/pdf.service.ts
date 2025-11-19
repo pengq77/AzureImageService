@@ -1,6 +1,5 @@
 import path from 'path';
 import fs from 'fs/promises';
-import { PageContent } from '../types';
 import sharp from 'sharp';
 import pdfParse from 'pdf-parse';
 
@@ -91,7 +90,7 @@ export class PdfService {
   }
 
   async extractImagesFromPage(pdfPath: string, pageNumber: number): Promise<string[]> {
-    // This is a placeholder method
+    console.warn(`extractImagesFromPage is not implemented for ${pdfPath} page ${pageNumber}`);
     // In production, consider using a cloud service for image extraction
     return [];
   }

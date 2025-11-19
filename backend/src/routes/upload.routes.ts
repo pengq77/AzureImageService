@@ -4,7 +4,6 @@ import path from 'path';
 import { v4 as uuidv4 } from 'uuid';
 import { config } from '../config';
 import { ocrQueue } from '../queue/ocr.queue';
-import { storageService } from '../services/storage.service';
 import fs from 'fs/promises';
 
 const router = Router();
@@ -12,7 +11,7 @@ const router = Router();
 // Configure multer for file uploads
 const storage = multer.diskStorage({
   destination: config.storage.uploadDir,
-  filename: (req, file, cb) => {
+  filename: (_req, file, cb) => {
     const uniqueName = `${uuidv4()}-${file.originalname}`;
     cb(null, uniqueName);
   },
@@ -23,7 +22,7 @@ const upload = multer({
   limits: {
     fileSize: config.upload.maxFileSize,
   },
-  fileFilter: (req, file, cb) => {
+  fileFilter: (_req, file, cb) => {
     if (file.mimetype === 'application/pdf') {
       cb(null, true);
     } else {
@@ -60,14 +59,14 @@ router.post('/upload', upload.single('file'), async (req: Request, res: Response
 
     console.log(`Job ${jobId} added to queue successfully`);
 
-    res.json({
+    return res.json({
       success: true,
       jobId,
       message: 'File uploaded successfully. Processing started.',
     });
   } catch (error) {
     console.error('Upload error:', error);
-    res.status(500).json({
+    return res.status(500).json({
       error: 'Failed to upload file',
       message: (error as Error).message,
     });
@@ -87,7 +86,7 @@ router.get('/status/:jobId', async (req: Request, res: Response) => {
     const state = await job.getState();
     const progress = job.progress;
 
-    res.json({
+    return res.json({
       jobId,
       state,
       progress,
@@ -95,7 +94,7 @@ router.get('/status/:jobId', async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.error('Status error:', error);
-    res.status(500).json({
+    return res.status(500).json({
       error: 'Failed to get job status',
       message: (error as Error).message,
     });
@@ -130,10 +129,10 @@ router.get('/result/:jobId', async (req: Request, res: Response) => {
       return res.status(404).json({ error: 'Result file not found' });
     }
 
-    res.download(htmlPath, `result-${jobId}.html`);
+    return res.download(htmlPath, `result-${jobId}.html`);
   } catch (error) {
     console.error('Download error:', error);
-    res.status(500).json({
+    return res.status(500).json({
       error: 'Failed to download result',
       message: (error as Error).message,
     });
@@ -154,10 +153,10 @@ router.get('/result/:jobId/view', async (req: Request, res: Response) => {
     }
 
     const html = await fs.readFile(htmlPath, 'utf-8');
-    res.send(html);
+    return res.send(html);
   } catch (error) {
     console.error('View error:', error);
-    res.status(500).json({
+    return res.status(500).json({
       error: 'Failed to view result',
       message: (error as Error).message,
     });
